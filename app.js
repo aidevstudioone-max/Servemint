@@ -20,6 +20,16 @@ function demoDaysOffset(n) {
   d.setDate(d.getDate() + n);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
+function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function inr(n) { return '₹' + Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function countUp(el, to, fmt) {
+  if (!el) return;
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) { el.innerText = fmt(to); return; }
+  var t0 = null; var from = 0;
+  function step(t) { if (!t0) t0 = t; var p = Math.min(1, (t - t0) / 900); var e = 1 - Math.pow(1 - p, 3); el.innerText = fmt(from + (to - from) * e); if (p < 1) requestAnimationFrame(step); }
+  requestAnimationFrame(step);
+}
 function loadDB(key, fallback) { return JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback)); }
 function saveDB(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
 
@@ -290,15 +300,18 @@ function initClockEngine() {
 // ─── TOAST ────────────────────────────────────────────────
 function showToast(message, type) {
   type = type || "info";
-  const colors = { success: "background:#059669", error: "background:#dc2626", info: "background:#ea580c", warning: "background:#d97706" };
-  const toast = document.createElement('div');
-  toast.style.cssText = "position:fixed;top:20px;right:20px;z-index:9999;color:white;font-size:12px;font-weight:700;padding:12px 18px;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,0.2);max-width:320px;transition:opacity 0.3s;" + (colors[type] || colors.info);
-  toast.innerText = message;
+  var colors = { success: "#10b981", error: "#ef5b4c", info: "#17201b", warning: "#e0a816" };
+  document.querySelectorAll('.sm-toast').forEach(function (t) { t.remove(); });
+  var toast = document.createElement('div');
+  toast.className = 'sm-toast';
+  toast.setAttribute('role', 'status');
+  toast.style.setProperty('--tc', colors[type] || colors.info);
+  toast.innerHTML = '<span class="dot"></span><span></span>';
+  toast.lastChild.textContent = message;
   document.body.appendChild(toast);
-  setTimeout(function() { toast.style.opacity = '0'; setTimeout(function() { toast.remove(); }, 350); }, 3500);
+  setTimeout(function () { toast.classList.add('out'); setTimeout(function () { toast.remove(); }, 420); }, 3000);
 }
 
-// ─── LOGIN ────────────────────────────────────────────────
 function handleLoginKeyPress(event) {
   if (event.key === 'Enter') { event.preventDefault(); executeAuthentication(); }
 }
@@ -308,10 +321,10 @@ function executeAuthentication() {
   var p = document.getElementById('passwordInput').value.trim();
   if (!u || !p) { showToast("Please enter username and password.", "error"); return; }
   var btn = document.getElementById('loginBtn');
-  btn.disabled = true; btn.innerText = "Authenticating...";
+  btn.disabled = true; btn.innerText = "Clocking in…";
   apiCall('POST', '/api/auth/login', { username: u, password: p })
     .then(function(response) {
-      btn.disabled = false; btn.innerText = "Secure Login";
+      btn.disabled = false; btn.innerText = "Open the till →";
       if (response.success) {
         showToast("Welcome, " + response.username + "!", "success");
         activeUserSession = response;
@@ -329,7 +342,7 @@ function executeAuthentication() {
       }
     })
     .catch(function(error) {
-      btn.disabled = false; btn.innerText = "Secure Login";
+      btn.disabled = false; btn.innerText = "Open the till →";
       showToast("Connection error: " + error.message, "error");
     });
 }
@@ -384,13 +397,12 @@ function navigateView(viewId) {
   localStorage.setItem('sessionActiveView', viewId);
   document.querySelectorAll('.view-container').forEach(function(el) { el.classList.remove('active'); });
   document.querySelectorAll('#top-navigation-row button').forEach(function(el) {
-    el.style.background = "var(--nav-inactive-bg)"; el.style.color = "var(--nav-inactive-text)";
-    el.classList.remove('bg-orange-600','text-white');
+    el.classList.remove('on'); el.removeAttribute('aria-current');
   });
   var activeTarget = document.getElementById('view-' + viewId);
   if (activeTarget) activeTarget.classList.add('active');
   var activeNav = document.getElementById('nav-' + viewId);
-  if (activeNav) { activeNav.style.background = "#ea580c"; activeNav.style.color = "#ffffff"; }
+  if (activeNav) { activeNav.classList.add('on'); activeNav.setAttribute('aria-current', 'page'); if (activeNav.scrollIntoView) activeNav.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
   if (viewId === 'home') syncDashboardMetrics();
   if (viewId === 'tables') syncTableGrid();
   if (viewId === 'reservations') { syncReservations(); populateResTableDropdown(); }
@@ -404,18 +416,38 @@ function toggleDarkTheme() {
   var isDark = document.body.classList.contains('dark-theme');
   localStorage.setItem('posDarkTheme', isDark ? 'ENABLED' : 'DISABLED');
   document.getElementById('themeIcon').className = isDark ? "fas fa-sun text-sm" : "fas fa-moon text-sm";
+  var hi = document.getElementById('themeIconHead'); if (hi) hi.className = isDark ? "fas fa-sun text-xs" : "fas fa-moon text-xs";
 }
 
 // ─── DASHBOARD ────────────────────────────────────────────
 function syncDashboardMetrics() {
   apiCall('GET', '/api/dashboard/metrics').then(function(res) {
-    document.getElementById('dashTotalSales').innerText = '₹' + res.totalSales.toFixed(2);
-    document.getElementById('dashTotalBills').innerText = res.totalBills;
-    document.getElementById('dashAvgValue').innerText = '₹' + res.avgOrder.toFixed(2);
-    document.getElementById('breakdownCash').innerText = '₹' + res.payments.CASH.toFixed(2);
-    document.getElementById('breakdownUpi').innerText = '₹' + res.payments.UPI.toFixed(2);
-    document.getElementById('breakdownCard').innerText = '₹' + res.payments.CARD.toFixed(2);
+    countUp(document.getElementById('dashTotalSales'), res.totalSales, inr);
+    countUp(document.getElementById('dashTotalBills'), res.totalBills, function (v) { return String(Math.round(v)); });
+    countUp(document.getElementById('dashAvgValue'), res.avgOrder, inr);
+    var p = res.payments || {}; var total = (p.CASH || 0) + (p.UPI || 0) + (p.CARD || 0);
+    [['Cash', 'CASH'], ['Upi', 'UPI'], ['Card', 'CARD']].forEach(function (k) {
+      countUp(document.getElementById('breakdown' + k[0]), p[k[1]] || 0, inr);
+      var bar = document.getElementById('bar' + k[0]);
+      if (bar) { bar.style.width = '0'; requestAnimationFrame(function () { requestAnimationFrame(function () { bar.style.width = (total ? Math.max(2, (p[k[1]] || 0) / total * 100) : 0) + '%'; }); }); }
+    });
+    renderDashRail();
   }).catch(function(err) { showToast(err.message, 'error'); });
+}
+
+function renderDashRail() {
+  var rail = document.getElementById('dashRail');
+  if (!rail) return;
+  var today = demoTodayISO();
+  var orders = loadDB('servemint_orders', []).filter(function (o) { return o.date === today; }).sort(function (a, b) { return a.invoice < b.invoice ? 1 : -1; });
+  var cnt = document.getElementById('dashRailCount'); if (cnt) cnt.innerText = orders.length;
+  if (!orders.length) { rail.innerHTML = '<div class="empty">No bills yet today — ring one up on the POS.</div>'; return; }
+  rail.innerHTML = orders.slice(0, 12).map(function (o, i) {
+    var items = (o.items || []).slice(0, 3).map(function (it) { return esc(it.quantity + '× ' + it.name); }).join('<br>');
+    var more = (o.items || []).length > 3 ? '<br>+' + ((o.items || []).length - 3) + ' more' : '';
+    var rot = [-2, 1.5, -1, 2, 0][i % 5];
+    return '<div class="slip" style="--r:' + rot + 'deg;animation-delay:' + (i * 0.06) + 's"><span class="paid">' + esc(o.method || 'PAID') + '</span><b>' + esc(o.customer || 'Walk-in') + '</b>' + esc(o.invoice) + '<br>' + items + more + '<div class="amt"><span>TOTAL</span><span>' + inr(o.amount) + '</span></div></div>';
+  }).join('');
 }
 
 // ─── MENU CATALOG ─────────────────────────────────────────
@@ -444,18 +476,23 @@ function renderPosWorkspaceGrid(filter) {
   if (!grid) return;
   grid.innerHTML = '';
   var items = filter === 'All' ? globalMenuDatabase : globalMenuDatabase.filter(function(i) { return i.category === filter; });
-  items.forEach(function(item) {
-    if (item.status !== "Available") return;
+  var available = items.filter(function (i) { return i.status === "Available"; });
+  if (!available.length) { grid.innerHTML = '<div class="cart-empty sm:col-span-2 xl:col-span-3">Nothing on the menu in this section yet.</div>'; return; }
+  grid.innerHTML = available.map(function(item, idx) {
     var img = item.imgUrl || "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?w=120&auto=format&fit=crop";
-    var halfBtn = item.halfPrice > 0 ? '<button onclick="addToCart(\'' + item.id + '\',\'' + item.name.replace(/'/g,"\\'") + '\',\'Half\',' + item.halfPrice + ')" class="flex-1 font-bold py-1 rounded text-[10px] transition" style="background:var(--border-color);color:var(--text-main);">Half: ₹' + item.halfPrice + '</button>' : '';
-    grid.innerHTML += '<div class="gourmet-panel rounded-xl p-3 shadow-sm flex flex-col justify-between space-y-2"><div class="flex items-center space-x-3"><img src="' + img + '" class="w-11 h-11 rounded-lg object-cover bg-slate-100"><div><h4 class="text-xs font-black">' + item.name + '</h4><p class="text-[10px] font-semibold text-orange-400 uppercase">' + item.category + '</p></div></div><div class="flex items-center gap-1.5 pt-1.5 border-t" style="border-color:var(--border-color);"><button onclick="addToCart(\'' + item.id + '\',\'' + item.name.replace(/'/g,"\\'") + '\',\'Full\',' + item.fullPrice + ')" class="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-1 rounded text-[10px] transition">Full: ₹' + item.fullPrice + '</button>' + halfBtn + '</div></div>';
-  });
+    var jsName = esc(item.name.replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    var halfBtn = item.halfPrice > 0 ? '<button onclick="addToCart(\'' + esc(item.id) + '\',\'' + jsName + '\',\'Half\',' + Number(item.halfPrice) + ', this)" class="portion half">Half ₹' + esc(item.halfPrice) + '</button>' : '';
+    return '<div class="gourmet-panel dish-card" style="animation-delay:' + Math.min(idx * 0.03, 0.4) + 's"><div class="flex items-center gap-3"><img src="' + esc(img) + '" alt="" loading="lazy"><div class="min-w-0"><h4 class="text-xs font-black leading-tight">' + esc(item.name) + '</h4><p class="cat mt-1">' + esc(item.category) + '</p></div></div><div class="flex items-center gap-1.5"><button onclick="addToCart(\'' + esc(item.id) + '\',\'' + jsName + '\',\'Full\',' + Number(item.fullPrice) + ', this)" class="portion full">Full ₹' + esc(item.fullPrice) + '</button>' + halfBtn + '</div></div>';
+  }).join('');
 }
 
 // ─── CART ─────────────────────────────────────────────────
-function addToCart(id, name, portion, price) {
+var lastAddedKey = null;
+function addToCart(id, name, portion, price, btn) {
   var existing = globalActiveCart.find(function(i) { return i.id === id && i.portion === portion; });
   if (existing) { existing.quantity++; } else { globalActiveCart.push({ id: id, name: name, portion: portion, unitPrice: price, quantity: 1 }); }
+  lastAddedKey = id + '|' + portion;
+  if (btn && btn.closest) { var card = btn.closest('.dish-card'); if (card) { card.classList.remove('bump'); void card.offsetWidth; card.classList.add('bump'); } }
   updateCartDOM();
   showToast(name + ' (' + portion + ') added', "success");
 }
@@ -482,10 +519,13 @@ function updateCartDOM() {
   var list = document.getElementById('cartRows');
   list.innerHTML = '';
   var subtotal = 0;
+  if (!globalActiveCart.length) list.innerHTML = '<div class="cart-empty"><i class="fas fa-receipt mb-1" style="font-size:1.2rem;display:block;opacity:.5"></i>Tap a dish to start the ticket</div>';
   globalActiveCart.forEach(function(item) {
     var lineTotal = item.quantity * item.unitPrice;
     subtotal += lineTotal;
-    list.innerHTML += '<div class="flex items-center justify-between p-2 rounded-lg text-xs" style="background:var(--border-color);"><div class="flex-1 min-w-0 pr-2"><p class="font-bold truncate">' + item.name + '</p><p class="text-[10px] text-slate-400">' + item.portion + ' @ ₹' + item.unitPrice + '</p></div><div class="flex items-center space-x-2"><div class="flex items-center rounded border" style="border-color:var(--border-color);background:var(--input-bg);"><button onclick="mutateCartQty(\'' + item.id + '\',\'' + item.portion + '\',-1)" class="px-1.5 font-bold text-slate-400 hover:text-orange-600">-</button><span class="px-1 font-mono text-[10px] font-bold">' + item.quantity + '</span><button onclick="mutateCartQty(\'' + item.id + '\',\'' + item.portion + '\',1)" class="px-1.5 font-bold text-slate-400 hover:text-orange-600">+</button></div><span class="font-bold min-w-[45px] text-right">₹' + lineTotal.toFixed(2) + '</span></div></div>';
+    var fresh = (item.id + '|' + item.portion) === lastAddedKey ? ' fresh' : '';
+    var jid = esc(String(item.id).replace(/'/g, "\\'")); var jp = esc(item.portion);
+    list.innerHTML += '<div class="cart-line' + fresh + '"><div class="flex-1 min-w-0 pr-2"><p class="font-bold truncate">' + esc(item.name) + '</p><p class="text-[10px]" style="color:var(--text-muted)">' + jp + ' @ ' + inr(item.unitPrice) + '</p></div><div class="flex items-center gap-2"><div class="qty"><button aria-label="Decrease" onclick="mutateCartQty(\'' + jid + '\',\'' + jp + '\',-1)">−</button><span class="px-1 font-mono text-[11px] font-bold">' + item.quantity + '</span><button aria-label="Increase" onclick="mutateCartQty(\'' + jid + '\',\'' + jp + '\',1)">+</button></div><span class="font-bold min-w-[58px] text-right">' + inr(lineTotal) + '</span></div></div>';
   });
   var discountAmount = 0;
   if (activeDiscount.type === 'percent') discountAmount = subtotal * (activeDiscount.value / 100);
@@ -496,7 +536,11 @@ function updateCartDOM() {
   document.getElementById('lblSubtotal').innerText = '₹' + subtotal.toFixed(2);
   document.getElementById('lblDiscount').innerText = discountAmount > 0 ? '-₹' + discountAmount.toFixed(2) : '₹0.00';
   document.getElementById('lblTax').innerText = '₹' + tax.toFixed(2);
-  document.getElementById('lblTotal').innerText = '₹' + payable.toFixed(2);
+  var tl = document.getElementById('lblTotal');
+  var newTotal = '₹' + payable.toFixed(2);
+  if (tl.innerText !== newTotal) { tl.classList.remove('total-pop'); void tl.offsetWidth; tl.classList.add('total-pop'); }
+  tl.innerText = newTotal;
+  lastAddedKey = null;
 }
 
 // ─── DISCOUNT ─────────────────────────────────────────────
@@ -727,13 +771,24 @@ function syncTableGrid() {
 function renderTableGrid(tables) {
   var grid = document.getElementById('tableGrid');
   if (!grid) return;
+  var sum = document.getElementById('floorSummary');
+  if (sum) {
+    var c = { Free: 0, Occupied: 0, Reserved: 0 };
+    (tables || []).forEach(function (t) { c[t.status] = (c[t.status] || 0) + 1; });
+    sum.innerHTML = '<span><i style="background:var(--mint)"></i>' + c.Free + ' free</span><span><i style="background:var(--tomato)"></i>' + c.Occupied + ' occupied</span><span><i style="background:var(--butter)"></i>' + c.Reserved + ' reserved</span>';
+  }
   if (!tables || tables.length === 0) { grid.innerHTML = '<p class="text-xs col-span-5 text-center py-8" style="color:var(--text-muted);">No tables added yet. Add your first table using the form.</p>'; return; }
-  grid.innerHTML = '';
-  tables.forEach(function(t) {
-    var statusColor = t.status === 'Free' ? 'background:#10b981' : t.status === 'Occupied' ? 'background:#ef4444' : 'background:#f59e0b';
-    var textColor = t.status === 'Free' ? 'color:#065f46' : t.status === 'Occupied' ? 'color:#7f1d1d' : 'color:#78350f';
-    grid.innerHTML += '<div class="gourmet-panel rounded-xl p-4 shadow-sm text-center cursor-pointer hover:shadow-md transition-shadow" onclick="openTableOptions(\'' + t.id + '\',\'' + t.status + '\')" style="border:2px solid ' + (t.status === 'Occupied' ? '#fca5a5' : 'var(--border-color)') + '"><div style="width:40px;height:40px;border-radius:50%;margin:0 auto 8px;display:flex;align-items:center;justify-content:center;color:white;font-weight:900;font-size:14px;' + statusColor + '">' + t.number + '</div><p class="text-xs font-black">' + t.name + '</p><p class="text-[10px] font-bold mt-0.5" style="' + textColor + '">' + t.status + '</p><p class="text-[9px] mt-0.5" style="color:var(--text-muted);">' + t.capacity + ' seats</p></div>';
-  });
+  grid.innerHTML = tables.map(function(t, idx) {
+    var cls = t.status === 'Free' ? 'free' : t.status === 'Occupied' ? 'busy' : 'res';
+    var seats = Math.max(1, Math.min(10, parseInt(t.capacity, 10) || 4));
+    var chairs = '';
+    for (var i = 0; i < seats; i++) {
+      var ang = (360 / seats) * i;
+      chairs += '<span class="ch" style="transform:rotate(' + ang + 'deg) translateY(-31px)"></span>';
+    }
+    var jid = esc(String(t.id).replace(/'/g, "\\'"));
+    return '<div class="tcard ' + cls + '" role="button" tabindex="0" style="animation-delay:' + Math.min(idx * 0.04, 0.5) + 's" onclick="openTableOptions(\'' + jid + '\',\'' + esc(t.status) + '\')" onkeydown="if(event.key===\'Enter\')this.click()"><div class="tbl">' + chairs + '<div class="top">' + esc(t.number) + '</div></div><p class="nm">' + esc(t.name) + '</p><span class="st">' + esc(t.status) + '</span><p class="seats">' + esc(t.capacity) + ' seats</p></div>';
+  }).join('');
 }
 
 function populateTableDropdown(tables) {
@@ -778,7 +833,7 @@ function syncReservations() {
     if (!data || data.length === 0) { tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-xs" style="color:var(--text-muted);">No reservations found.</td></tr>'; return; }
     data.forEach(function(r) {
       var sc = r.status === 'Confirmed' ? 'background:#ecfdf5;color:#065f46' : r.status === 'Cancelled' ? 'background:#fff1f2;color:#9f1239' : 'background:#fffbeb;color:#78350f';
-      tbody.innerHTML += '<tr><td class="p-2 font-mono text-[10px] text-orange-500">' + r.id + '</td><td class="p-2 font-bold text-xs">' + r.customerName + '</td><td class="p-2 font-mono text-xs">' + r.mobile + '</td><td class="p-2 text-xs">' + r.date + ' ' + r.time + '</td><td class="p-2 text-xs text-center">' + r.partySize + '</td><td class="p-2 text-xs">' + (r.tableId || '-') + '</td><td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold" style="' + sc + '">' + r.status + '</span></td></tr>';
+      tbody.innerHTML += '<tr><td class="p-2 font-mono text-[10px] text-emerald-600">' + r.id + '</td><td class="p-2 font-bold text-xs">' + r.customerName + '</td><td class="p-2 font-mono text-xs">' + r.mobile + '</td><td class="p-2 text-xs">' + r.date + ' ' + r.time + '</td><td class="p-2 text-xs text-center">' + r.partySize + '</td><td class="p-2 text-xs">' + (r.tableId || '-') + '</td><td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold" style="' + sc + '">' + r.status + '</span></td></tr>';
     });
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -842,9 +897,15 @@ function syncInventory() {
     var tbody = document.getElementById('inventoryTbody');
     tbody.innerHTML = '';
     if (!data || data.length === 0) { tbody.innerHTML = '<tr><td colspan="5" class="p-4 text-center text-xs" style="color:var(--text-muted);">No inventory data. Add stock for menu items using the form.</td></tr>'; return; }
+    var sel = document.getElementById('stockItemId');
+    if (sel && sel.tagName === 'SELECT') {
+      var keep = sel.value;
+      sel.innerHTML = '<option value="">Choose an item…</option>' + data.map(function (it) { return '<option value="' + esc(it.id) + '">' + esc(it.name) + ' · ' + esc(it.id) + '</option>'; }).join('');
+      if (keep) sel.value = keep;
+    }
     data.forEach(function(item) {
       var low = item.stock <= item.threshold;
-      tbody.innerHTML += '<tr><td class="p-2 text-xs font-bold">' + item.name + '</td><td class="p-2 text-xs">' + item.category + '</td><td class="p-2 text-xs font-mono text-center' + (low ? ' text-rose-600 font-black' : '') + '">' + item.stock + ' ' + item.unit + '</td><td class="p-2 text-xs text-center font-mono">' + item.threshold + ' ' + item.unit + '</td><td class="p-2 text-xs">' + (low ? '<span style="padding:2px 6px;border-radius:4px;background:#fee2e2;color:#991b1b;font-weight:700;font-size:10px;">⚠ Low Stock</span>' : '<span style="padding:2px 6px;border-radius:4px;background:#d1fae5;color:#065f46;font-weight:700;font-size:10px;">OK</span>') + '</td></tr>';
+      tbody.innerHTML += '<tr><td class="p-2 text-xs font-bold">' + esc(item.name) + '<span class="block font-mono text-[10px] font-semibold" style="color:var(--text-muted)">' + esc(item.id) + '</span></td><td class="p-2 text-xs">' + esc(item.category) + '</td><td class="p-2 text-xs font-mono text-center' + (low ? ' text-rose-600 font-black' : '') + '">' + item.stock + ' ' + item.unit + '</td><td class="p-2 text-xs text-center font-mono">' + item.threshold + ' ' + item.unit + '</td><td class="p-2 text-xs">' + (low ? '<span style="padding:2px 6px;border-radius:4px;background:#fee2e2;color:#991b1b;font-weight:700;font-size:10px;">⚠ Low Stock</span>' : '<span style="padding:2px 6px;border-radius:4px;background:#d1fae5;color:#065f46;font-weight:700;font-size:10px;">OK</span>') + '</td></tr>';
     });
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -934,7 +995,7 @@ function focusStaffProfile(emp) {
 function launchEmployeePerformanceInsight(code, name) {
   apiCall('GET', '/api/employees/' + code + '/performance').then(function(metrics) {
     var w = window.open('', '_blank', 'width=480,height=420');
-    w.document.write('<html><head><title>Performance: ' + name + '</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css"></head><body class="bg-slate-950 text-slate-50 p-6 font-sans"><div class="max-w-md mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6"><div class="border-b border-slate-800 pb-4 mb-4 text-center"><h2 class="text-lg font-black text-orange-400">' + name + '</h2><p class="text-xs text-slate-400 mt-1">Code: ' + code + '</p></div><div class="space-y-3"><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Revenue</span><p class="text-xl font-black text-emerald-400 mt-1">₹' + metrics.totalSales.toFixed(2) + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Orders</span><p class="text-xl font-black text-orange-400 mt-1">' + metrics.totalOrders + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Peak Hour</span><p class="text-sm font-bold text-amber-400 mt-1">&#128336; ' + metrics.peakHour + '</p></div></div></div></body></html>');
+    w.document.write('<html><head><title>Performance: ' + name + '</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css"></head><body class="bg-slate-950 text-slate-50 p-6 font-sans"><div class="max-w-md mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6"><div class="border-b border-slate-800 pb-4 mb-4 text-center"><h2 class="text-lg font-black text-emerald-400">' + name + '</h2><p class="text-xs text-slate-400 mt-1">Code: ' + code + '</p></div><div class="space-y-3"><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Revenue</span><p class="text-xl font-black text-emerald-400 mt-1">₹' + metrics.totalSales.toFixed(2) + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Orders</span><p class="text-xl font-black text-emerald-400 mt-1">' + metrics.totalOrders + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Peak Hour</span><p class="text-sm font-bold text-amber-400 mt-1">&#128336; ' + metrics.peakHour + '</p></div></div></div></body></html>');
     w.document.close();
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -953,7 +1014,7 @@ function syncLedgerRegistry() {
     var tbody = document.getElementById('ledgerTbody');
     tbody.innerHTML = '';
     data.forEach(function(row) {
-      tbody.innerHTML += '<tr><td class="p-3 font-mono font-bold text-orange-500 text-xs">' + row.invoice + '</td><td class="p-3 text-xs">' + row.date + '</td><td class="p-3 text-xs">' + row.customer + '</td><td class="p-3 font-bold text-xs">₹' + parseFloat(row.amount).toFixed(2) + '</td><td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold" style="background:var(--border-color);">' + row.method + '</span></td><td class="p-3 font-mono text-xs">' + row.cashier + '</td></tr>';
+      tbody.innerHTML += '<tr><td class="p-3 font-mono font-bold text-emerald-600 text-xs">' + row.invoice + '</td><td class="p-3 text-xs">' + row.date + '</td><td class="p-3 text-xs">' + row.customer + '</td><td class="p-3 font-bold text-xs">₹' + parseFloat(row.amount).toFixed(2) + '</td><td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold" style="background:var(--border-color);">' + row.method + '</span></td><td class="p-3 font-mono text-xs">' + row.cashier + '</td></tr>';
     });
   }).catch(function(err) { showToast(err.message, 'error'); });
 }

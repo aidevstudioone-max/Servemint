@@ -4,11 +4,12 @@
     <meta charset="UTF-8">
     <title>Servemint — Live Demo</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <meta name="theme-color" content="#17201b">
+    <link rel="stylesheet" href="vendor/app-tw.css">
+    <link rel="stylesheet" href="vendor/fa/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..900&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="app.css">
   </head>
   <body>
@@ -16,58 +17,85 @@
   <div class="demo-banner">You're in the Servemint live demo — all data is local to your browser. <a href="index.html">&larr; Back to site</a></div>
 
   <!-- LOGIN -->
-  <div id="authGate" class="min-h-screen flex items-center justify-center p-4">
-    <div class="gourmet-panel max-w-md w-full rounded-2xl shadow-2xl p-8">
-      <div class="text-center mb-6">
-        <div class="w-14 h-14 brand-mark rounded-xl flex items-center justify-center text-white text-xl mx-auto mb-3"><i class="fas fa-utensils"></i></div>
-        <h2 class="text-xl font-black tracking-tight">Servemint</h2>
-        <p class="text-xs mt-1" style="color:var(--text-muted);">Restaurant Point of Sale</p>
+  <div id="authGate" class="login-wrap">
+    <aside class="login-side" aria-hidden="true">
+      <div>
+        <div class="flex items-center gap-2 mb-10"><div class="w-9 h-9 brand-mark rounded-xl flex items-center justify-center"><i class="fas fa-leaf text-sm"></i></div><span class="font-black text-lg">Servemint</span></div>
+        <h1>Every table.<br><span class="hl">Every bill.</span><br><em>One till.</em></h1>
+        <p class="mt-5">The kitchen pass for your whole restaurant — orders, tables, reservations and the day's takings, live.</p>
       </div>
-      <div class="demo-hint"><i class="fas fa-key mr-1"></i> Demo login — Username: <b>admin</b> &nbsp; Password: <b>admin123</b></div>
-      <div class="space-y-4">
-        <div>
-          <label class="block text-xs font-bold uppercase tracking-wider mb-1">Username</label>
-          <input type="text" id="userInput" class="w-full px-4 py-2.5 rounded-xl outline-none text-sm gourmet-input" placeholder="admin" onkeydown="handleLoginKeyPress(event)">
+      <div class="login-rail">
+        <div class="bar"></div>
+        <div class="slips">
+          <div class="slip"><b>Table 4</b>2× Chicken Biryani<br>1× Raita<br>2× Masala Chai</div>
+          <div class="slip"><b>Table 9</b>1× Paneer Tikka<br>2× Butter Naan</div>
+          <div class="slip"><b>Takeaway</b>3× Veg Momos<br>1× Cold Coffee</div>
+          <div class="slip"><b>Table 2</b>1× Fish Curry<br>2× Steamed Rice</div>
+          <div class="slip"><b>Table 7</b>2× Rogan Josh<br>4× Tandoori Roti</div>
+          <div class="slip"><b>Table 4</b>2× Chicken Biryani<br>1× Raita<br>2× Masala Chai</div>
+          <div class="slip"><b>Table 9</b>1× Paneer Tikka<br>2× Butter Naan</div>
+          <div class="slip"><b>Takeaway</b>3× Veg Momos<br>1× Cold Coffee</div>
+          <div class="slip"><b>Table 2</b>1× Fish Curry<br>2× Steamed Rice</div>
+          <div class="slip"><b>Table 7</b>2× Rogan Josh<br>4× Tandoori Roti</div>
         </div>
-        <div>
-          <label class="block text-xs font-bold uppercase tracking-wider mb-1">Password</label>
-          <input type="password" id="passwordInput" class="w-full px-4 py-2.5 rounded-xl outline-none text-sm gourmet-input" placeholder="••••••••" onkeydown="handleLoginKeyPress(event)">
+      </div>
+      <div class="login-stats mt-10"><div><b>3 taps</b>order to bill</div><div><b>5%</b>GST auto</div><div><b>UPI</b>cash · card</div></div>
+    </aside>
+    <div class="login-form">
+      <div class="login-card">
+        <span class="open-sign"><i></i>KITCHEN'S OPEN</span>
+        <h2>Clock in</h2>
+        <p class="text-sm mb-6" style="color:var(--text-muted);">Sign in to the till to start the shift.</p>
+        <div class="demo-hint"><i class="fas fa-key mr-1"></i> Demo login — Username: <b>admin</b> &nbsp; Password: <b>admin123</b></div>
+        <div class="space-y-4">
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider mb-1" for="userInput">Username</label>
+            <input type="text" id="userInput" class="w-full px-4 py-3 rounded-xl outline-none text-sm gourmet-input" placeholder="admin" autocomplete="username" onkeydown="handleLoginKeyPress(event)">
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase tracking-wider mb-1" for="passwordInput">Password</label>
+            <input type="password" id="passwordInput" class="w-full px-4 py-3 rounded-xl outline-none text-sm gourmet-input" placeholder="••••••••" autocomplete="current-password" onkeydown="handleLoginKeyPress(event)">
+          </div>
+          <div id="authErrorMsg" class="text-rose-500 text-xs font-bold hidden"></div>
+          <button id="loginBtn" onclick="executeAuthentication()" class="gourmet-btn-primary">Open the till &rarr;</button>
         </div>
-        <div id="authErrorMsg" class="text-rose-500 text-xs font-bold hidden"></div>
-        <button id="loginBtn" onclick="executeAuthentication()" class="gourmet-btn-primary">Secure Login</button>
       </div>
     </div>
   </div>
 
   <!-- MAIN APP -->
   <div id="appContainer" class="hidden app-layout-grid">
-    <header class="gourmet-panel px-4 flex items-center justify-between border-b" style="height:70px; overflow:hidden;">
-      <div class="flex items-center space-x-3 shrink-0">
-        <div class="w-9 h-9 brand-mark rounded-lg flex items-center justify-center text-white"><i class="fas fa-crown text-sm"></i></div>
-        <div>
-          <h2 class="text-sm font-black tracking-tight">Servemint</h2>
-          <p id="elegantClock" class="text-[10px] font-mono text-orange-500 font-bold mt-0.5"></p>
-        </div>
-      </div>
-      <div class="flex items-center gap-1 flex-wrap justify-end" id="top-navigation-row">
-        <button onclick="navigateView('home')" id="nav-home" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-chart-pie mr-1"></i>Dashboard</button>
-        <button onclick="navigateView('pos')" id="nav-pos" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-cash-register mr-1"></i>POS</button>
-        <button onclick="navigateView('tables')" id="nav-tables" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-chair mr-1"></i>Tables</button>
-        <button onclick="navigateView('reservations')" id="nav-reservations" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-calendar-check mr-1"></i>Reservations</button>
-        <button onclick="navigateView('ledger')" id="nav-ledger" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-book mr-1"></i>Ledger</button>
-        <button onclick="navigateView('crm')" id="nav-crm" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-users mr-1"></i>CRM</button>
-        <button onclick="navigateView('inventory')" id="nav-inventory" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-boxes mr-1"></i>Inventory</button>
-        <button onclick="navigateView('menu')" id="nav-menu" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-utensils mr-1"></i>Menu</button>
-        <button onclick="navigateView('staff')" id="nav-staff" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-user-shield mr-1"></i>Staff</button>
-        <button onclick="navigateView('reports')" id="nav-reports" style="background:var(--nav-inactive-bg);color:var(--nav-inactive-text);" class="px-2.5 py-1.5 text-xs font-bold rounded-lg transition"><i class="fas fa-file-alt mr-1"></i>Reports</button>
-        <div class="flex items-center gap-1.5 pl-2 border-l" style="border-color:var(--border-color);">
-          <div class="text-right hidden lg:block">
-            <p id="headerUserName" class="text-[10px] font-black"></p>
-            <p id="headerUserRole" class="text-[9px] font-bold text-orange-500"></p>
+    <header class="app-head">
+      <div class="head-top">
+        <div class="flex items-center space-x-3 shrink-0">
+          <div class="w-9 h-9 brand-mark rounded-xl flex items-center justify-center"><i class="fas fa-leaf text-sm"></i></div>
+          <div>
+            <h2 class="font-black tracking-tight leading-none">Servemint</h2>
+            <p id="elegantClock" class="text-[10px] font-bold mt-1"></p>
           </div>
-          <button onclick="clearSessionData()" class="px-2.5 py-1.5 text-xs font-bold rounded-lg text-rose-600 bg-rose-50 hover:bg-rose-100 transition"><i class="fas fa-power-off"></i></button>
+        </div>
+        <div class="head-user">
+          <div class="text-right who">
+            <p id="headerUserName" class="text-[11px] font-black"></p>
+            <p id="headerUserRole" class="text-[9px] font-bold"></p>
+          </div>
+          <button onclick="toggleDarkTheme()" class="theme-btn flex items-center justify-center" title="Toggle dark mode" aria-label="Toggle dark mode"><i class="fas fa-moon text-xs" id="themeIconHead"></i></button>
+          <button onclick="clearSessionData()" class="logout-btn flex items-center justify-center" title="Log out" aria-label="Log out"><i class="fas fa-power-off text-xs"></i></button>
         </div>
       </div>
+      <div class="rail-line"></div>
+      <nav id="top-navigation-row">
+        <button onclick="navigateView('home')" id="nav-home" class="nav-slip"><i class="fas fa-chart-pie mr-1"></i>Dashboard</button>
+        <button onclick="navigateView('pos')" id="nav-pos" class="nav-slip"><i class="fas fa-cash-register mr-1"></i>POS</button>
+        <button onclick="navigateView('tables')" id="nav-tables" class="nav-slip"><i class="fas fa-chair mr-1"></i>Tables</button>
+        <button onclick="navigateView('reservations')" id="nav-reservations" class="nav-slip"><i class="fas fa-calendar-check mr-1"></i>Reservations</button>
+        <button onclick="navigateView('ledger')" id="nav-ledger" class="nav-slip"><i class="fas fa-book mr-1"></i>Ledger</button>
+        <button onclick="navigateView('crm')" id="nav-crm" class="nav-slip"><i class="fas fa-users mr-1"></i>CRM</button>
+        <button onclick="navigateView('inventory')" id="nav-inventory" class="nav-slip"><i class="fas fa-boxes mr-1"></i>Inventory</button>
+        <button onclick="navigateView('menu')" id="nav-menu" class="nav-slip"><i class="fas fa-utensils mr-1"></i>Menu</button>
+        <button onclick="navigateView('staff')" id="nav-staff" class="nav-slip"><i class="fas fa-user-shield mr-1"></i>Staff</button>
+        <button onclick="navigateView('reports')" id="nav-reports" class="nav-slip"><i class="fas fa-file-alt mr-1"></i>Reports</button>
+      </nav>
     </header>
 
     <main class="p-4 lg:p-5 overflow-y-auto">
@@ -75,29 +103,35 @@
       <!-- DASHBOARD -->
       <div id="view-home" class="view-container">
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-5">
-          <div class="gourmet-panel rounded-xl p-4 shadow-sm flex items-center justify-between">
+          <div class="gourmet-panel kpi rounded-xl p-4 shadow-sm flex items-center justify-between" style="--kc:var(--mint)">
             <div><p class="text-[10px] font-bold uppercase tracking-wider" style="color:var(--text-muted);">Total Revenue</p><h3 class="text-xl font-black mt-1" id="dashTotalSales">₹0.00</h3></div>
             <div class="w-9 h-9 bg-emerald-500/10 text-emerald-500 rounded-lg flex items-center justify-center"><i class="fas fa-wallet"></i></div>
           </div>
-          <div class="gourmet-panel rounded-xl p-4 shadow-sm flex items-center justify-between">
+          <div class="gourmet-panel kpi rounded-xl p-4 shadow-sm flex items-center justify-between" style="--kc:var(--butter)">
             <div><p class="text-[10px] font-bold uppercase tracking-wider" style="color:var(--text-muted);">Total Bills</p><h3 class="text-xl font-black mt-1" id="dashTotalBills">0</h3></div>
             <div class="w-9 h-9 bg-orange-500/10 text-orange-500 rounded-lg flex items-center justify-center"><i class="fas fa-file-invoice-dollar"></i></div>
           </div>
-          <div class="gourmet-panel rounded-xl p-4 shadow-sm flex items-center justify-between">
+          <div class="gourmet-panel kpi rounded-xl p-4 shadow-sm flex items-center justify-between" style="--kc:var(--tomato)">
             <div><p class="text-[10px] font-bold uppercase tracking-wider" style="color:var(--text-muted);">Avg Order</p><h3 class="text-xl font-black mt-1" id="dashAvgValue">₹0.00</h3></div>
             <div class="w-9 h-9 bg-amber-500/10 text-amber-500 rounded-lg flex items-center justify-center"><i class="fas fa-calculator"></i></div>
           </div>
           <div class="gourmet-panel rounded-xl p-4 shadow-sm flex items-center justify-between">
-            <div><p class="text-[10px] font-bold uppercase tracking-wider mb-1" style="color:var(--text-muted);">Quick Access</p><div class="flex gap-1"><button onclick="navigateView('pos')" style="font-size:10px;background:#ea580c;color:white;padding:3px 8px;border-radius:6px;font-weight:700;border:none;cursor:pointer;">POS</button><button onclick="navigateView('tables')" style="font-size:10px;background:#10b981;color:white;padding:3px 8px;border-radius:6px;font-weight:700;border:none;cursor:pointer;">Tables</button></div></div>
+            <div><p class="text-[10px] font-bold uppercase tracking-wider mb-1" style="color:var(--text-muted);">Quick Access</p><div class="flex gap-1"><button onclick="navigateView('pos')" style="font-size:10px;background:#17201b;color:white;padding:4px 10px;border-radius:999px;font-weight:700;border:none;cursor:pointer;">POS</button><button onclick="navigateView('tables')" style="font-size:10px;background:#10b981;color:#17201b;padding:4px 10px;border-radius:999px;font-weight:700;border:none;cursor:pointer;">Tables</button></div></div>
             <div class="w-9 h-9 bg-violet-500/10 text-violet-500 rounded-lg flex items-center justify-center"><i class="fas fa-bolt"></i></div>
           </div>
         </div>
+        <div class="dash-rail mb-5">
+          <div class="hd"><span>TODAY'S TICKETS · LATEST FIRST</span><span><b>●</b> <span id="dashRailCount">0</span> bills</span></div>
+          <div class="bar"></div>
+          <div class="slips" id="dashRail"></div>
+        </div>
         <div class="gourmet-panel rounded-xl p-5 shadow-sm">
-          <h3 class="text-sm font-black mb-3">Payment Channel Breakdown</h3>
-          <div class="grid grid-cols-3 gap-3 text-center text-xs">
-            <div class="p-3 rounded-lg" style="background:var(--border-color);"><span class="block font-bold" style="color:var(--text-muted);">CASH</span><p class="text-base font-black mt-1" id="breakdownCash">₹0.00</p></div>
-            <div class="p-3 rounded-lg" style="background:var(--border-color);"><span class="block font-bold" style="color:var(--text-muted);">UPI</span><p class="text-base font-black mt-1" id="breakdownUpi">₹0.00</p></div>
-            <div class="p-3 rounded-lg" style="background:var(--border-color);"><span class="block font-bold" style="color:var(--text-muted);">CARD</span><p class="text-base font-black mt-1" id="breakdownCard">₹0.00</p></div>
+          <h3 class="text-sm font-black mb-1">Payment Channel Breakdown</h3>
+          <p class="text-[11px]" style="color:var(--text-muted);">How today's bills were paid.</p>
+          <div class="pay-bars">
+            <div class="pay-bar"><span>CASH</span><div class="track"><div class="fill" id="barCash" style="background:var(--butter)"></div></div><span class="amt" id="breakdownCash">₹0.00</span></div>
+            <div class="pay-bar"><span>UPI</span><div class="track"><div class="fill" id="barUpi" style="background:var(--mint)"></div></div><span class="amt" id="breakdownUpi">₹0.00</span></div>
+            <div class="pay-bar"><span>CARD</span><div class="track"><div class="fill" id="barCard" style="background:var(--tomato)"></div></div><span class="amt" id="breakdownCard">₹0.00</span></div>
           </div>
         </div>
       </div>
@@ -163,14 +197,14 @@
             </div>
             <div class="mt-4 p-3 rounded-lg space-y-1.5" style="background:var(--border-color);">
               <p class="text-[10px] font-black mb-1" style="color:var(--text-muted);">Legend</p>
-              <div class="flex items-center gap-2 text-[10px] font-semibold"><span style="width:12px;height:12px;border-radius:50%;background:#10b981;display:inline-block;"></span>Free</div>
-              <div class="flex items-center gap-2 text-[10px] font-semibold"><span style="width:12px;height:12px;border-radius:50%;background:#ef4444;display:inline-block;"></span>Occupied</div>
-              <div class="flex items-center gap-2 text-[10px] font-semibold"><span style="width:12px;height:12px;border-radius:50%;background:#f59e0b;display:inline-block;"></span>Reserved</div>
+              <div class="flex items-center gap-2 text-[10px] font-semibold"><span style="width:12px;height:12px;border-radius:50%;background:var(--mint);display:inline-block;"></span>Free</div>
+              <div class="flex items-center gap-2 text-[10px] font-semibold"><span style="width:12px;height:12px;border-radius:50%;background:var(--tomato);display:inline-block;"></span>Occupied</div>
+              <div class="flex items-center gap-2 text-[10px] font-semibold"><span style="width:12px;height:12px;border-radius:50%;background:var(--butter);display:inline-block;"></span>Reserved</div>
             </div>
           </div>
           <div class="xl:col-span-3 gourmet-panel rounded-xl p-5 shadow-sm">
             <div class="flex items-center justify-between mb-4">
-              <h3 class="text-sm font-black">Floor Plan</h3>
+              <div class="flex items-center gap-3 flex-wrap"><h3 class="text-sm font-black">Floor Plan</h3><div class="floor-summary" id="floorSummary"></div></div>
               <button onclick="syncTableGrid()" class="text-xs font-bold text-orange-600 hover:underline"><i class="fas fa-sync-alt mr-1"></i>Refresh</button>
             </div>
             <div id="tableGrid" class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3"></div>
@@ -237,7 +271,7 @@
           <div class="gourmet-panel rounded-xl p-5 shadow-sm h-fit">
             <h3 class="text-sm font-black mb-4">Update Stock</h3>
             <div class="space-y-3">
-              <div><label class="block text-[11px] font-bold mb-0.5" style="color:var(--text-muted);">Menu Item ID *</label><input type="text" id="stockItemId" placeholder="e.g. MI0001" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>
+              <div><label class="block text-[11px] font-bold mb-0.5" style="color:var(--text-muted);" for="stockItemId">Menu item *</label><select id="stockItemId" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"><option value="">Choose an item…</option></select></div>
               <div><label class="block text-[11px] font-bold mb-0.5" style="color:var(--text-muted);">Quantity</label><input type="number" id="stockQty" min="1" value="1" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>
               <div><label class="block text-[11px] font-bold mb-0.5" style="color:var(--text-muted);">Operation</label><select id="stockOp" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"><option value="add">Add Stock</option><option value="set">Set Stock Level</option><option value="subtract">Subtract Stock</option></select></div>
               <button onclick="updateStock()" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 rounded-lg text-xs transition shadow">Update Stock</button>
@@ -374,7 +408,7 @@
       <div id="receiptContent" class="bg-white p-4 text-slate-900 rounded-xl font-mono text-[11px] border leading-relaxed">
         <div class="text-center border-b border-dashed pb-3 mb-3 border-slate-300">
           <h2 class="text-base font-black tracking-tight text-slate-900">Servemint</h2>
-          <p class="text-[10px] text-slate-500 mt-0.5">Premium Dining System</p>
+          <p class="text-[10px] text-slate-500 mt-0.5">Restaurant · Tax Invoice</p>
           <p class="text-[10px] font-bold mt-1 text-slate-700" id="recGstinLabel"></p>
           <p class="text-[9px] text-slate-400 mt-0.5" id="recTimeLabel"></p>
         </div>
@@ -418,7 +452,7 @@
   </div>
 
   <!-- DARK MODE TOGGLE -->
-  <div onclick="toggleDarkTheme()" class="fixed bottom-6 right-6 z-50 bg-slate-800 text-white w-11 h-11 rounded-full flex items-center justify-center shadow-2xl cursor-pointer hover:scale-105 transition-transform">
+  <div onclick="toggleDarkTheme()" class="fixed bottom-6 right-6 z-40 w-11 h-11 rounded-full flex items-center justify-center shadow-2xl cursor-pointer hover:scale-105 transition-transform lg:hidden" style="background:#17201b;color:#10b981;">
     <i class="fas fa-moon text-sm" id="themeIcon"></i>
   </div>
 
