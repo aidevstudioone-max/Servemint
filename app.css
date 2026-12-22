@@ -215,3 +215,7 @@ button.bg-orange-600:active { transform: translateY(1px); box-shadow: none; }
 @keyframes toastOut { to { opacity: 0; transform: translateY(-14px) rotate(4deg); } }
 
 /* ---------- floating theme toggle sits under the header now ---------- */
+
+/* Phones: let the demo banner wrap, and make small table icons tappable. */
+@media (max-width: 640px) { .demo-banner { white-space: normal; height: auto; line-height: 1.4; } .app-layout-grid { height: auto; } }
+@media (pointer: coarse) { .view-container table td button { min-width: 36px; min-height: 36px; } }
