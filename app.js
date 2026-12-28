@@ -33,6 +33,54 @@ function countUp(el, to, fmt) {
 function loadDB(key, fallback) { return JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback)); }
 function saveDB(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
 
+// Codes are never reused, even after a delete: a new dish must not inherit an old dish's code.
+function codeNumber(code) { return parseInt(String(code || '').replace(/^\D+/, ''), 10) || 0; }
+function nextCode(prefix, existingCodes, width) {
+  const seq = loadDB('servemint_seq', {});
+  const n = Math.max(seq[prefix] || 0, existingCodes.reduce(function (m, c) { return Math.max(m, codeNumber(c)); }, 0)) + 1;
+  seq[prefix] = n;
+  saveDB('servemint_seq', seq);
+  return prefix + String(n).padStart(width, '0');
+}
+
+function retireCode(prefix, code) {
+  const seq = loadDB('servemint_seq', {});
+  seq[prefix] = Math.max(seq[prefix] || 0, codeNumber(code));
+  saveDB('servemint_seq', seq);
+}
+
+// Staff passwords are kept only as a salted hash, never as readable text.
+function toHex(bytes) { return Array.from(new Uint8Array(bytes)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join(''); }
+async function hashPassword(password, salt) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return toHex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: 210000 }, key, 256));
+}
+function publicStaff(e) { const c = Object.assign({}, e); delete c.passHash; delete c.passSalt; return c; }
+
+// ---- Bookings and tables
+const BOOKING_HOURS = 2;
+function bookingTime(r) { return new Date(r.date + 'T' + r.time).getTime(); }
+function bookingClash(list, tableId, date, time) {
+  const at = bookingTime({ date: date, time: time });
+  return list.find(function (r) {
+    return r.tableId === tableId && r.status !== 'Cancelled' && Math.abs(bookingTime(r) - at) < BOOKING_HOURS * 3600000;
+  });
+}
+function bookedLaterToday(tableId) {
+  return loadDB('servemint_reservations', []).some(function (r) {
+    return r.tableId === tableId && r.status === 'Confirmed' && r.date === demoTodayISO() && bookingTime(r) > Date.now();
+  });
+}
+// Once a day, hold every free table that has a booking still to come today.
+function holdTodaysTables() {
+  if (localStorage.getItem('servemint_holds_day') === demoTodayISO()) return;
+  saveDB('servemint_tables', loadDB('servemint_tables', []).map(function (t) {
+    return t.status === 'Free' && bookedLaterToday(t.id) ? Object.assign({}, t, { status: 'Reserved' }) : t;
+  }));
+  localStorage.setItem('servemint_holds_day', demoTodayISO());
+}
+
 function mkSeedOrder(invoice, date, customer, mobile, email, method, cashier, items, discountVal, discountType) {
   const subtotal = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
   let discountAmount = 0;
@@ -135,16 +183,41 @@ function computeMetrics(orders) {
   return { totalSales: totalSales, totalBills: totalBills, avgOrder: avgOrder, payments: payments };
 }
 
+async function staffLogin(username, password) {
+  const bad = { success: false, message: 'Invalid Username or Password.' };
+  const id = String(username).toLowerCase();
+  const emp = loadDB('servemint_employees', []).find(function (e) { return e.loginId && e.loginId.toLowerCase() === id; });
+  if (!emp || !emp.passHash || await hashPassword(password, emp.passSalt) !== emp.passHash) return bad;
+  if (emp.status !== 'Active') return { success: false, message: 'This staff account is not active.' };
+  return { success: true, username: emp.name, token: 'demo-' + Date.now(), empCode: emp.code, role: emp.role };
+}
+
+async function createStaff(body) {
+  const id = String(body.loginId).toLowerCase();
+  if (id === DEMO_USER.username || loadDB('servemint_employees', []).some(function (e) { return e.loginId && e.loginId.toLowerCase() === id; })) {
+    return { success: false, message: 'That login name is taken. Choose another.' };
+  }
+  const salt = toHex(crypto.getRandomValues(new Uint8Array(16)));
+  const hash = await hashPassword(body.password, salt);
+  const emps = loadDB('servemint_employees', []);
+  const code = nextCode('EMP', emps.map(function (e) { return e.code; }), 4);
+  emps.push({ code: code, name: body.name, mobile: body.mobile, email: body.email, aadhar: body.aadhar, role: body.role, status: body.status, imgUrl: body.imgUrl, loginId: body.loginId, passSalt: salt, passHash: hash });
+  saveDB('servemint_employees', emps);
+  return { success: true };
+}
+
 function mockApiRouter(method, path, body) {
   if (method === 'POST' && path === '/api/auth/login') {
     if (body.username === DEMO_USER.username && body.password === DEMO_USER.password) {
       return { success: true, username: DEMO_USER.username, token: 'demo-' + Date.now(), empCode: DEMO_USER.empCode, role: DEMO_USER.role };
     }
-    return { success: false, message: 'Invalid Username or Password.' };
+    return staffLogin(body.username, body.password);
   }
   if (method === 'GET' && path === '/api/auth/verify') {
     const token = localStorage.getItem('sessionToken');
     if (!token) return { success: false };
+    const code = localStorage.getItem('sessionEmpCode');
+    if (code !== DEMO_USER.empCode && !loadDB('servemint_employees', []).some(function (e) { return e.code === code && e.status === 'Active'; })) return { success: false };
     return { success: true, username: localStorage.getItem('sessionUser'), empCode: localStorage.getItem('sessionEmpCode'), role: localStorage.getItem('sessionRole') };
   }
 
@@ -155,23 +228,30 @@ function mockApiRouter(method, path, body) {
   if (method === 'GET' && path === '/api/menu') return loadDB('servemint_menu', []);
   if (method === 'POST' && path === '/api/menu') {
     const menu = loadDB('servemint_menu', []);
-    const id = 'MI' + String(menu.length + 1).padStart(4, '0');
+    if (!(body.fullPrice > 0)) return { success: false, message: 'Full price must be more than ₹0.' };
+    if (!(body.halfPrice >= 0) || body.halfPrice > body.fullPrice) return { success: false, message: 'Half price must be between ₹0 and the full price.' };
+    const inv = loadDB('servemint_inventory', []);
+    const id = nextCode('MI', menu.concat(inv).map(function (r) { return r.id; }), 4);
     menu.push(Object.assign({ id: id }, body));
     saveDB('servemint_menu', menu);
+    inv.push({ id: id, name: body.name, category: body.category, stock: 0, threshold: 10, unit: 'pcs' });
+    saveDB('servemint_inventory', inv);
     return { success: true };
   }
   let m = path.match(/^\/api\/menu\/(.+)$/);
   if (method === 'DELETE' && m) {
+    retireCode('MI', m[1]);
     saveDB('servemint_menu', loadDB('servemint_menu', []).filter(function (row) { return row.id !== m[1]; }));
+    saveDB('servemint_inventory', loadDB('servemint_inventory', []).filter(function (row) { return row.id !== m[1]; }));
     return { success: true };
   }
 
   if (method === 'GET' && path === '/api/orders') {
-    return loadDB('servemint_orders', []).slice().sort(function (a, b) { return a.invoice < b.invoice ? 1 : -1; });
+    return loadDB('servemint_orders', []).slice().sort(function (a, b) { return codeNumber(b.invoice) - codeNumber(a.invoice); });
   }
   if (method === 'POST' && path === '/api/orders') {
     const orders = loadDB('servemint_orders', []);
-    const invoiceNumber = 'INV-' + (2000 + orders.length + Math.floor(Math.random() * 500));
+    const invoiceNumber = nextCode('INV-', orders.map(function (o) { return o.invoice; }), 4);
     const order = {
       invoice: invoiceNumber, date: demoTodayISO(), customer: body.customerName || 'Walk-In Customer',
       customerMobile: body.customerMobile, customerEmail: body.customerEmail,
@@ -180,6 +260,20 @@ function mockApiRouter(method, path, body) {
     };
     orders.push(order);
     saveDB('servemint_orders', orders);
+    // A sale uses up stock (a half portion counts as half).
+    const stock = loadDB('servemint_inventory', []);
+    (body.items || []).forEach(function (i) {
+      const row = stock.find(function (r) { return r.id === i.id; });
+      if (row) row.stock = Math.max(0, row.stock - i.quantity * (i.portion === 'Half' ? 0.5 : 1));
+    });
+    saveDB('servemint_inventory', stock);
+    // The bill is settled, so the table is free again, unless it is booked for later today.
+    if (body.tableId) {
+      const tables = loadDB('servemint_tables', []);
+      const t = tables.find(function (row) { return row.id === body.tableId; });
+      if (t) t.status = bookedLaterToday(t.id) ? 'Reserved' : 'Free';
+      saveDB('servemint_tables', tables);
+    }
     return { success: true, invoiceNumber: invoiceNumber, gstin: '27SRVMT0001Z1', date: order.date, totalAmount: body.totalAmount };
   }
 
@@ -205,8 +299,17 @@ function mockApiRouter(method, path, body) {
   }
   if (method === 'POST' && path === '/api/reservations') {
     const list = loadDB('servemint_reservations', []);
-    list.push(Object.assign({ id: 'RES' + String(list.length + 1).padStart(3, '0') }, body));
+    if (!(bookingTime(body) > Date.now())) return { success: false, message: 'Choose a date and time that is still to come.' };
+    const clash = body.tableId && bookingClash(list, body.tableId, body.date, body.time);
+    if (clash) return { success: false, message: 'That table is already booked for ' + clash.customerName + ' at ' + clash.time + '. Bookings need ' + BOOKING_HOURS + ' hours between them.' };
+    list.push(Object.assign({ id: nextCode('RES', list.map(function (r) { return r.id; }), 3) }, body));
     saveDB('servemint_reservations', list);
+    if (body.tableId && body.date === demoTodayISO()) {
+      const tables = loadDB('servemint_tables', []);
+      const t = tables.find(function (row) { return row.id === body.tableId; });
+      if (t && t.status === 'Free') t.status = 'Reserved';
+      saveDB('servemint_tables', tables);
+    }
     return { success: true };
   }
 
@@ -242,13 +345,9 @@ function mockApiRouter(method, path, body) {
     return { success: true };
   }
 
-  if (method === 'GET' && path === '/api/employees') return loadDB('servemint_employees', []);
+  if (method === 'GET' && path === '/api/employees') return loadDB('servemint_employees', []).map(publicStaff);
   if (method === 'POST' && path === '/api/employees') {
-    const emps = loadDB('servemint_employees', []);
-    const code = 'EMP' + String(emps.length + 1).padStart(4, '0');
-    emps.push({ code: code, name: body.name, mobile: body.mobile, email: body.email, aadhar: body.aadhar, role: body.role, status: body.status, imgUrl: body.imgUrl });
-    saveDB('servemint_employees', emps);
-    return { success: true };
+    return createStaff(body);
   }
   m = path.match(/^\/api\/employees\/([^\/]+)\/performance$/);
   if (method === 'GET' && m) {
@@ -258,6 +357,7 @@ function mockApiRouter(method, path, body) {
   }
   m = path.match(/^\/api\/employees\/([^\/]+)$/);
   if (method === 'DELETE' && m) {
+    retireCode('EMP', m[1]);
     saveDB('servemint_employees', loadDB('servemint_employees', []).filter(function (e) { return e.code !== m[1]; }));
     return { success: true };
   }
@@ -286,6 +386,7 @@ async function apiCall(method, path, body) {
 // ─── INIT ─────────────────────────────────────────────────
 window.onload = function() {
   seedMockDataIfEmpty();
+  holdTodaysTables();
   initClockEngine();
   evaluateStoredSession();
 };
@@ -439,7 +540,7 @@ function renderDashRail() {
   var rail = document.getElementById('dashRail');
   if (!rail) return;
   var today = demoTodayISO();
-  var orders = loadDB('servemint_orders', []).filter(function (o) { return o.date === today; }).sort(function (a, b) { return a.invoice < b.invoice ? 1 : -1; });
+  var orders = loadDB('servemint_orders', []).filter(function (o) { return o.date === today; }).sort(function (a, b) { return codeNumber(b.invoice) - codeNumber(a.invoice); });
   var cnt = document.getElementById('dashRailCount'); if (cnt) cnt.innerText = orders.length;
   if (!orders.length) { rail.innerHTML = '<div class="empty">No bills yet today — ring one up on the POS.</div>'; return; }
   rail.innerHTML = orders.slice(0, 12).map(function (o, i) {
@@ -466,7 +567,7 @@ function buildCategoryTabs(items) {
   items.forEach(function(i) { if (cats.indexOf(i.category) === -1) cats.push(i.category); });
   tabRow.innerHTML = '';
   cats.forEach(function(cat) {
-    tabRow.innerHTML += '<button onclick="renderPosWorkspaceGrid(\'' + cat + '\')" style="background:var(--border-color);color:var(--text-muted);" class="px-3 py-1 text-xs font-bold rounded-lg transition whitespace-nowrap hover:opacity-80">' + cat + '</button>';
+    tabRow.innerHTML += '<button onclick="renderPosWorkspaceGrid(\'' + esc(cat.replace(/\\/g, '\\\\').replace(/'/g, "\\'")) + '\')" style="background:var(--border-color);color:var(--text-muted);" class="px-3 py-1 text-xs font-bold rounded-lg transition whitespace-nowrap hover:opacity-80">' + esc(cat) + '</button>';
   });
 }
 
@@ -601,7 +702,7 @@ function finalizeCheckout(orderPayload, tableId) {
     if (res.success) {
       printKOT(orderPayload.items, res.invoiceNumber, tableId);
       showReceipt(res, orderPayload);
-      if (tableId) updateTableStatus(tableId, 'Occupied');
+      if (tableId) syncTableGrid();
       clearCart();
       syncLedgerRegistry(); syncCrmDatabase(); syncDashboardMetrics();
     } else { showToast("Checkout failed: " + res.error, "error"); }
@@ -617,8 +718,10 @@ function openPaymentGateway(orderPayload, tableId) {
   var amountLabel = '₹' + orderPayload.totalAmount.toFixed(2);
   var bodyHtml;
 
+  // This is a simulation with fixed sample details, so nobody can type in a real card or UPI ID.
+  var demoNote = '<p class="text-[11px] font-bold text-center rounded-lg px-3 py-2 mb-3" style="background:#fef3c7;color:#78350f;">Demo payment. Sample details only, and no money is taken.</p>';
   if (method === 'CARD') {
-    bodyHtml =
+    bodyHtml = demoNote +
       '<div class="text-center mb-4">' +
         '<div class="w-11 h-11 brand-mark rounded-xl flex items-center justify-center text-white text-lg mx-auto mb-2"><i class="fas fa-credit-card"></i></div>' +
         '<h3 class="text-sm font-black">Card Payment</h3>' +
@@ -627,25 +730,24 @@ function openPaymentGateway(orderPayload, tableId) {
       '<div class="space-y-2.5">' +
         '<div class="relative">' +
           '<label class="block text-[10px] font-bold uppercase tracking-wider mb-1">Card Number</label>' +
-          '<input type="text" id="pgCardNumber" inputmode="numeric" maxlength="19" placeholder="1234 5678 9012 3456" class="gourmet-input w-full px-3 py-2 pr-16 text-xs rounded-lg outline-none">' +
-          '<span id="pgCardBrand" class="absolute right-2.5 top-[27px] text-[9px] font-black uppercase px-2 py-0.5 rounded transition" style="background:var(--border-color);opacity:0;">--</span>' +
+          '<input type="text" id="pgCardNumber" readonly autocomplete="off" value="4111 1111 1111 1111" class="gourmet-input w-full px-3 py-2 pr-16 text-xs rounded-lg outline-none">' +
         '</div>' +
-        '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">Cardholder Name</label><input type="text" id="pgCardName" placeholder="As printed on card" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
+        '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">Cardholder Name</label><input type="text" id="pgCardName" readonly autocomplete="off" value="Demo Customer" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
         '<div class="grid grid-cols-2 gap-2">' +
-          '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">Expiry</label><input type="text" id="pgCardExpiry" inputmode="numeric" maxlength="5" placeholder="MM/YY" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
-          '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">CVV</label><input type="password" id="pgCardCvv" inputmode="numeric" maxlength="3" placeholder="•••" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
+          '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">Expiry</label><input type="text" id="pgCardExpiry" readonly autocomplete="off" value="12/30" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
+          '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">CVV</label><input type="text" id="pgCardCvv" readonly autocomplete="off" value="123" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
         '</div>' +
       '</div>';
   } else {
-    bodyHtml =
+    bodyHtml = demoNote +
       '<div class="text-center mb-4">' +
         '<div class="w-11 h-11 brand-mark rounded-xl flex items-center justify-center text-white text-lg mx-auto mb-2"><i class="fas fa-mobile-alt"></i></div>' +
         '<h3 class="text-sm font-black">UPI Payment</h3>' +
         '<p class="text-xs mt-0.5" style="color:var(--text-muted);">Amount due <b>' + amountLabel + '</b></p>' +
       '</div>' +
       '<div class="space-y-2.5">' +
-        '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">Customer UPI ID</label><input type="text" id="pgUpiId" placeholder="customer@okhdfcbank" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
-        '<p class="text-[11px]" style="color:var(--text-muted);">A payment request for ' + amountLabel + ' will be sent to the customer&rsquo;s UPI app.</p>' +
+        '<div><label class="block text-[10px] font-bold uppercase tracking-wider mb-1">Customer UPI ID</label><input type="text" id="pgUpiId" readonly autocomplete="off" value="demo@upi" class="gourmet-input w-full px-3 py-2 text-xs rounded-lg outline-none"></div>' +
+        '<p class="text-[11px]" style="color:var(--text-muted);">In a real till, a request for ' + amountLabel + ' would go to the customer&rsquo;s UPI app.</p>' +
       '</div>';
   }
 
@@ -654,52 +756,15 @@ function openPaymentGateway(orderPayload, tableId) {
     '<div class="grid grid-cols-2 gap-2 mt-5">' +
       '<button id="pgCancelBtn" class="w-full font-bold py-2 rounded-lg text-xs transition" style="background:var(--border-color);color:var(--text-main);border:none;cursor:pointer;">Cancel</button>' +
       '<button id="pgPayBtn" class="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 rounded-lg text-xs transition shadow">' +
-        '<span id="pgPayBtnLabel">' + (method === 'CARD' ? 'Charge ' + amountLabel : 'Send Request') + '</span>' +
+        '<span id="pgPayBtnLabel">' + 'Finish demo payment' + '</span>' +
       '</button>' +
     '</div>' +
-    '<p id="pgStatusLine" class="text-center text-[11px] font-bold mt-2.5" style="color:var(--text-muted);"></p>' +
-    '<p class="text-center text-[10px] mt-1 flex items-center justify-center gap-1" style="color:var(--text-muted);"><i class="fas fa-lock"></i> 256-bit encrypted &middot; Secured by ServemintPay Gateway</p>';
+    '<p id="pgStatusLine" class="text-center text-[11px] font-bold mt-2.5" style="color:var(--text-muted);"></p>';
 
   document.getElementById('paymentGatewayModal').style.display = 'flex';
   document.getElementById('pgCancelBtn').addEventListener('click', closePaymentGateway);
 
-  if (method === 'CARD') {
-    var numInput = document.getElementById('pgCardNumber');
-    var brandBadge = document.getElementById('pgCardBrand');
-    numInput.addEventListener('input', function() {
-      var digits = numInput.value.replace(/\D/g, '').slice(0, 16);
-      numInput.value = digits.replace(/(.{4})/g, '$1 ').trim();
-      var brand = digits.startsWith('4') ? 'Visa' : digits.startsWith('5') ? 'Mastercard' : digits.startsWith('6') ? 'RuPay' : digits.startsWith('3') ? 'Amex' : '';
-      brandBadge.innerText = brand || '--';
-      brandBadge.style.opacity = brand ? '1' : '0';
-    });
-    var expInput = document.getElementById('pgCardExpiry');
-    expInput.addEventListener('input', function() {
-      var digits = expInput.value.replace(/\D/g, '').slice(0, 4);
-      expInput.value = digits.length > 2 ? digits.slice(0, 2) + '/' + digits.slice(2) : digits;
-    });
-    document.getElementById('pgCardCvv').addEventListener('input', function(e) {
-      e.target.value = e.target.value.replace(/\D/g, '').slice(0, 3);
-    });
-  }
-
   document.getElementById('pgPayBtn').addEventListener('click', function() {
-    if (method === 'CARD') {
-      var num = document.getElementById('pgCardNumber').value.replace(/\s/g, '');
-      var expiry = document.getElementById('pgCardExpiry').value;
-      var cvv = document.getElementById('pgCardCvv').value;
-      var name = document.getElementById('pgCardName').value.trim();
-      if (num.length !== 16 || !/^\d{2}\/\d{2}$/.test(expiry) || cvv.length !== 3 || !name) {
-        showToast('Please enter valid card details', 'error');
-        return;
-      }
-    } else {
-      var upi = document.getElementById('pgUpiId').value.trim();
-      if (!/^[\w.\-]+@[\w.\-]+$/.test(upi)) {
-        showToast('Please enter a valid UPI ID', 'error');
-        return;
-      }
-    }
     runPaymentProcessing(orderPayload, tableId, method);
   });
 }
@@ -708,7 +773,7 @@ function runPaymentProcessing(orderPayload, tableId, method) {
   document.getElementById('pgPayBtn').disabled = true;
   document.getElementById('pgCancelBtn').disabled = true;
   document.getElementById('pgPayBtnLabel').innerHTML = '<i class="fas fa-circle-notch fa-spin"></i>';
-  document.getElementById('pgStatusLine').innerText = method === 'CARD' ? 'Processing payment securely…' : 'Waiting for customer to approve on their UPI app…';
+  document.getElementById('pgStatusLine').innerText = method === 'CARD' ? 'Simulating the card payment…' : 'Simulating the UPI approval…';
 
   setTimeout(function() {
     closePaymentGateway();
@@ -729,7 +794,7 @@ function showReceipt(res, orderPayload) {
   var itemsHtml = ''; var grossSum = 0;
   orderPayload.items.forEach(function(i) {
     var lineSum = i.quantity * i.unitPrice; grossSum += lineSum;
-    itemsHtml += '<tr class="border-b border-slate-100"><td class="py-1">' + i.name + ' (' + i.portion + ')</td><td class="text-center py-1">' + i.quantity + '</td><td class="text-right py-1">₹' + lineSum.toFixed(2) + '</td></tr>';
+    itemsHtml += '<tr class="border-b border-slate-100"><td class="py-1">' + esc(i.name) + ' (' + esc(i.portion) + ')</td><td class="text-center py-1">' + i.quantity + '</td><td class="text-right py-1">₹' + lineSum.toFixed(2) + '</td></tr>';
   });
   document.getElementById('recItems').innerHTML = itemsHtml;
   document.getElementById('recSub').innerText = '₹' + grossSum.toFixed(2);
@@ -743,7 +808,7 @@ function showReceipt(res, orderPayload) {
 function printKOT(items, invoiceNumber, tableId) {
   var kotWindow = window.open('', '_blank', 'height=500,width=350');
   if (!kotWindow) { showToast('Kitchen ticket popup was blocked by the browser.', 'warning'); return; }
-  var rows = items.map(function(i) { return '<tr><td style="padding:4px 0;font-size:13px;font-weight:bold;">' + i.name + ' (' + i.portion + ')</td><td style="text-align:right;padding:4px 0;font-size:14px;font-weight:900;">x' + i.quantity + '</td></tr>'; }).join('');
+  var rows = items.map(function(i) { return '<tr><td style="padding:4px 0;font-size:13px;font-weight:bold;">' + esc(i.name) + ' (' + esc(i.portion) + ')</td><td style="text-align:right;padding:4px 0;font-size:14px;font-weight:900;">x' + i.quantity + '</td></tr>'; }).join('');
   kotWindow.document.write('<html><head><title>KOT</title><style>body{font-family:monospace;padding:20px;max-width:300px;}hr{border:1px dashed #000;}</style></head><body><div style="text-align:center;"><h2 style="margin:0;font-size:16px;">KITCHEN ORDER TICKET</h2><p style="margin:4px 0;font-size:11px;">Servemint</p><p style="margin:4px 0;font-size:11px;">' + new Date().toLocaleString('en-IN') + '</p></div><hr><p style="font-size:12px;"><b>Invoice:</b> ' + invoiceNumber + '</p>' + (tableId ? '<p style="font-size:12px;"><b>Table:</b> ' + tableId + '</p>' : '<p style="font-size:12px;">Walk-In / Takeaway</p>') + '<hr><table style="width:100%;border-collapse:collapse;">' + rows + '</table><hr><p style="text-align:center;font-size:10px;">-- KITCHEN COPY --</p></body></html>');
   kotWindow.document.close(); kotWindow.focus();
   setTimeout(function() { kotWindow.print(); kotWindow.close(); }, 400);
@@ -795,7 +860,7 @@ function populateTableDropdown(tables) {
   var sel = document.getElementById('cartTableSelect');
   if (!sel) return;
   sel.innerHTML = '<option value="">No Table (Takeaway)</option>';
-  (tables || []).forEach(function(t) { sel.innerHTML += '<option value="' + t.id + '">' + t.name + ' (' + t.status + ')</option>'; });
+  (tables || []).forEach(function(t) { sel.innerHTML += '<option value="' + esc(t.id) + '">' + esc(t.name) + ' (' + esc(t.status) + ')</option>'; });
 }
 
 function openTableOptions(tableId, currentStatus) {
@@ -833,7 +898,7 @@ function syncReservations() {
     if (!data || data.length === 0) { tbody.innerHTML = '<tr><td colspan="7" class="p-4 text-center text-xs" style="color:var(--text-muted);">No reservations found.</td></tr>'; return; }
     data.forEach(function(r) {
       var sc = r.status === 'Confirmed' ? 'background:#ecfdf5;color:#065f46' : r.status === 'Cancelled' ? 'background:#fff1f2;color:#9f1239' : 'background:#fffbeb;color:#78350f';
-      tbody.innerHTML += '<tr><td class="p-2 font-mono text-[10px] text-emerald-600">' + r.id + '</td><td class="p-2 font-bold text-xs">' + r.customerName + '</td><td class="p-2 font-mono text-xs">' + r.mobile + '</td><td class="p-2 text-xs">' + r.date + ' ' + r.time + '</td><td class="p-2 text-xs text-center">' + r.partySize + '</td><td class="p-2 text-xs">' + (r.tableId || '-') + '</td><td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold" style="' + sc + '">' + r.status + '</span></td></tr>';
+      tbody.innerHTML += '<tr><td class="p-2 font-mono text-[10px] text-emerald-600">' + esc(r.id) + '</td><td class="p-2 font-bold text-xs">' + esc(r.customerName) + '</td><td class="p-2 font-mono text-xs">' + esc(r.mobile) + '</td><td class="p-2 text-xs">' + esc(r.date) + ' ' + esc(r.time) + '</td><td class="p-2 text-xs text-center">' + esc(r.partySize) + '</td><td class="p-2 text-xs">' + esc((r.tableId || '-')) + '</td><td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] font-bold" style="' + sc + '">' + esc(r.status) + '</span></td></tr>';
     });
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -842,7 +907,7 @@ function populateResTableDropdown() {
   var sel = document.getElementById('resTable');
   if (!sel) return;
   sel.innerHTML = '<option value="">Not Assigned</option>';
-  globalTables.forEach(function(t) { sel.innerHTML += '<option value="' + t.id + '">' + t.name + '</option>'; });
+  globalTables.forEach(function(t) { sel.innerHTML += '<option value="' + esc(t.id) + '">' + esc(t.name) + '</option>'; });
 }
 
 function submitReservation() {
@@ -855,7 +920,7 @@ function submitReservation() {
   var notes = document.getElementById('resNotes').value.trim();
   if (!name || !mobile || !date || !time || party < 1) { showToast("Fill all required fields.", "error"); return; }
   apiCall('POST', '/api/reservations', { customerName: name, mobile: mobile, date: date, time: time, partySize: party, tableId: tableId, notes: notes, status: 'Confirmed' }).then(function(res) {
-    if (res.success) { showToast("Reservation confirmed!", "success"); ['resName','resMobile','resDate','resTime','resParty','resNotes'].forEach(function(id) { document.getElementById(id).value = ''; }); syncReservations(); }
+    if (res.success) { showToast("Reservation confirmed!", "success"); ['resName','resMobile','resDate','resTime','resParty','resNotes'].forEach(function(id) { document.getElementById(id).value = ''; }); syncReservations(); syncTableGrid(); }
     else showToast(res.message, "error");
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -876,7 +941,7 @@ function syncDailyReport() {
     tbody.innerHTML = '';
     if (data.topItems && data.topItems.length > 0) {
       data.topItems.forEach(function(item, idx) {
-        tbody.innerHTML += '<tr class="border-b" style="border-color:var(--border-color);"><td class="py-1.5 px-2 font-bold text-xs">#' + (idx+1) + '</td><td class="py-1.5 px-2 text-xs">' + item.name + '</td><td class="py-1.5 px-2 text-xs text-center font-mono">' + item.qty + '</td><td class="py-1.5 px-2 text-xs text-right font-mono">₹' + item.revenue.toFixed(2) + '</td></tr>';
+        tbody.innerHTML += '<tr class="border-b" style="border-color:var(--border-color);"><td class="py-1.5 px-2 font-bold text-xs">#' + (idx+1) + '</td><td class="py-1.5 px-2 text-xs">' + esc(item.name) + '</td><td class="py-1.5 px-2 text-xs text-center font-mono">' + item.qty + '</td><td class="py-1.5 px-2 text-xs text-right font-mono">₹' + item.revenue.toFixed(2) + '</td></tr>';
       });
     } else { tbody.innerHTML = '<tr><td colspan="4" class="py-3 text-center text-xs" style="color:var(--text-muted);">No sales data for today.</td></tr>'; }
   }).catch(function(err) { showToast(err.message, 'error'); });
@@ -932,6 +997,7 @@ function validateAndCommitMenu() {
   if (!fPrice.value.trim()) { fPrice.classList.add('input-field-error'); fPrice.nextElementSibling.classList.remove('hidden'); hasErr = true; }
   if (!hPrice.value.trim()) { hPrice.classList.add('input-field-error'); hPrice.nextElementSibling.classList.remove('hidden'); hasErr = true; }
   if (hasErr) return;
+  if (!(parseFloat(fPrice.value) > 0)) { fPrice.classList.add('input-field-error'); showToast("Full price must be more than ₹0.", "error"); return; }
   var payload = { name: name.value.trim(), category: document.getElementById('mItemCategory').value, fullPrice: parseFloat(fPrice.value), halfPrice: parseFloat(hPrice.value), status: document.getElementById('mItemStatus').value, imgUrl: document.getElementById('mItemImg').value.trim() };
   apiCall('POST', '/api/menu', payload).then(function(res) {
     if (res.success) { showToast("Menu item added!", "success"); name.value = ''; fPrice.value = ''; hPrice.value = '0'; document.getElementById('mItemImg').value = ''; syncMenuCatalog(); }
@@ -944,7 +1010,7 @@ function renderAdminMenuTable() {
   tbody.innerHTML = '';
   globalMenuDatabase.forEach(function(row) {
     var sc = row.status === 'Available' ? 'background:#ecfdf5;color:#065f46' : 'background:#fff1f2;color:#9f1239';
-    tbody.innerHTML += '<tr><td class="py-2 font-bold text-xs">' + row.name + '<span class="text-[9px] font-mono block" style="color:var(--text-muted);">' + row.id + '</span></td><td class="py-2 text-xs">' + row.category + '</td><td class="py-2 font-mono text-xs">₹' + row.fullPrice + '</td><td class="py-2 font-mono text-xs">₹' + row.halfPrice + '</td><td class="py-2"><span class="text-[10px] px-1.5 py-0.5 rounded" style="' + sc + '">' + row.status + '</span></td><td class="py-2 text-right"><button onclick="executeMenuDeletion(\'' + row.id + '\')" class="text-rose-500 font-bold text-xs"><i class="fas fa-trash-alt"></i></button></td></tr>';
+    tbody.innerHTML += '<tr><td class="py-2 font-bold text-xs">' + esc(row.name) + '<span class="text-[9px] font-mono block" style="color:var(--text-muted);">' + esc(row.id) + '</span></td><td class="py-2 text-xs">' + esc(row.category) + '</td><td class="py-2 font-mono text-xs">₹' + esc(row.fullPrice) + '</td><td class="py-2 font-mono text-xs">₹' + esc(row.halfPrice) + '</td><td class="py-2"><span class="text-[10px] px-1.5 py-0.5 rounded" style="' + sc + '">' + esc(row.status) + '</span></td><td class="py-2 text-right"><button onclick="executeMenuDeletion(\'' + esc(row.id) + '\')" class="text-rose-500 font-bold text-xs"><i class="fas fa-trash-alt"></i></button></td></tr>';
   });
 }
 
@@ -957,13 +1023,16 @@ function executeMenuDeletion(id) {
 }
 
 // ─── ADMIN: STAFF ─────────────────────────────────────────
+var staffByCode = {};
+function focusStaffByCode(code) { if (staffByCode[code]) focusStaffProfile(staffByCode[code]); }
 function syncStaffRoster() {
   apiCall('GET', '/api/employees').then(function(data) {
+    staffByCode = {}; data.forEach(function (e) { staffByCode[e.code] = e; });
     var tbody = document.getElementById('staffAdminTbody');
     tbody.innerHTML = '';
     data.forEach(function(row) {
       var sc = row.status === 'Active' ? 'background:#ecfdf5;color:#065f46' : 'background:#fffbeb;color:#78350f';
-      tbody.innerHTML += '<tr class="cursor-pointer" onclick="focusStaffProfile(' + JSON.stringify(row).replace(/"/g,'&quot;') + ')"><td class="py-2 font-bold text-xs">' + row.name + '<span class="text-[9px] font-mono block" style="color:var(--text-muted);">' + row.code + '</span></td><td class="py-2 uppercase tracking-wide text-[10px] font-bold">' + row.role + '</td><td class="py-2"><span class="px-1.5 py-0.5 text-[10px] rounded" style="' + sc + '">' + row.status + '</span></td><td class="py-2 text-right"><button onclick="event.stopPropagation();executeStaffDeletion(\'' + row.code + '\')" class="text-rose-500 text-xs font-bold"><i class="fas fa-user-minus"></i></button></td></tr>';
+      tbody.innerHTML += '<tr class="cursor-pointer" onclick="focusStaffByCode(\'' + esc(row.code) + '\')"><td class="py-2 font-bold text-xs">' + esc(row.name) + '<span class="text-[9px] font-mono block" style="color:var(--text-muted);">' + esc(row.code) + '</span></td><td class="py-2 uppercase tracking-wide text-[10px] font-bold">' + esc(row.role) + '</td><td class="py-2"><span class="px-1.5 py-0.5 text-[10px] rounded" style="' + sc + '">' + esc(row.status) + '</span></td><td class="py-2 text-right"><button onclick="event.stopPropagation();executeStaffDeletion(\'' + esc(row.code) + '\')" class="text-rose-500 text-xs font-bold"><i class="fas fa-user-minus"></i></button></td></tr>';
     });
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -995,7 +1064,7 @@ function focusStaffProfile(emp) {
 function launchEmployeePerformanceInsight(code, name) {
   apiCall('GET', '/api/employees/' + code + '/performance').then(function(metrics) {
     var w = window.open('', '_blank', 'width=480,height=420');
-    w.document.write('<html><head><title>Performance: ' + name + '</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css"></head><body class="bg-slate-950 text-slate-50 p-6 font-sans"><div class="max-w-md mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6"><div class="border-b border-slate-800 pb-4 mb-4 text-center"><h2 class="text-lg font-black text-emerald-400">' + name + '</h2><p class="text-xs text-slate-400 mt-1">Code: ' + code + '</p></div><div class="space-y-3"><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Revenue</span><p class="text-xl font-black text-emerald-400 mt-1">₹' + metrics.totalSales.toFixed(2) + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Orders</span><p class="text-xl font-black text-emerald-400 mt-1">' + metrics.totalOrders + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Peak Hour</span><p class="text-sm font-bold text-amber-400 mt-1">&#128336; ' + metrics.peakHour + '</p></div></div></div></body></html>');
+    w.document.write('<html><head><title>Performance: ' + esc(name) + '</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tailwindcss/2.2.19/tailwind.min.css"></head><body class="bg-slate-950 text-slate-50 p-6 font-sans"><div class="max-w-md mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6"><div class="border-b border-slate-800 pb-4 mb-4 text-center"><h2 class="text-lg font-black text-emerald-400">' + esc(name) + '</h2><p class="text-xs text-slate-400 mt-1">Code: ' + code + '</p></div><div class="space-y-3"><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Revenue</span><p class="text-xl font-black text-emerald-400 mt-1">₹' + metrics.totalSales.toFixed(2) + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Total Orders</span><p class="text-xl font-black text-emerald-400 mt-1">' + metrics.totalOrders + '</p></div><div class="p-3 bg-slate-950 border border-slate-800 rounded-xl"><span class="text-[10px] text-slate-400 font-bold uppercase block">Peak Hour</span><p class="text-sm font-bold text-amber-400 mt-1">&#128336; ' + metrics.peakHour + '</p></div></div></div></body></html>');
     w.document.close();
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -1014,7 +1083,7 @@ function syncLedgerRegistry() {
     var tbody = document.getElementById('ledgerTbody');
     tbody.innerHTML = '';
     data.forEach(function(row) {
-      tbody.innerHTML += '<tr><td class="p-3 font-mono font-bold text-emerald-600 text-xs">' + row.invoice + '</td><td class="p-3 text-xs">' + row.date + '</td><td class="p-3 text-xs">' + row.customer + '</td><td class="p-3 font-bold text-xs">₹' + parseFloat(row.amount).toFixed(2) + '</td><td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold" style="background:var(--border-color);">' + row.method + '</span></td><td class="p-3 font-mono text-xs">' + row.cashier + '</td></tr>';
+      tbody.innerHTML += '<tr><td class="p-3 font-mono font-bold text-emerald-600 text-xs">' + esc(row.invoice) + '</td><td class="p-3 text-xs">' + esc(row.date) + '</td><td class="p-3 text-xs">' + esc(row.customer) + '</td><td class="p-3 font-bold text-xs">₹' + parseFloat(row.amount).toFixed(2) + '</td><td class="p-3"><span class="px-2 py-0.5 rounded text-[10px] font-bold" style="background:var(--border-color);">' + esc(row.method) + '</span></td><td class="p-3 font-mono text-xs">' + esc(row.cashier) + '</td></tr>';
     });
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
@@ -1024,7 +1093,7 @@ function syncCrmDatabase() {
     var tbody = document.getElementById('crmTbody');
     tbody.innerHTML = '';
     data.forEach(function(row) {
-      tbody.innerHTML += '<tr><td class="p-3 font-mono text-xs" style="color:var(--text-muted);">' + row.id + '</td><td class="p-3 font-bold text-xs">' + row.name + '</td><td class="p-3 font-mono text-xs">' + row.mobile + '</td><td class="p-3 text-xs">' + row.email + '</td><td class="p-3 text-xs">' + row.dob + '</td></tr>';
+      tbody.innerHTML += '<tr><td class="p-3 font-mono text-xs" style="color:var(--text-muted);">' + esc(row.id) + '</td><td class="p-3 font-bold text-xs">' + esc(row.name) + '</td><td class="p-3 font-mono text-xs">' + esc(row.mobile) + '</td><td class="p-3 text-xs">' + esc(row.email) + '</td><td class="p-3 text-xs">' + esc(row.dob) + '</td></tr>';
     });
   }).catch(function(err) { showToast(err.message, 'error'); });
 }
